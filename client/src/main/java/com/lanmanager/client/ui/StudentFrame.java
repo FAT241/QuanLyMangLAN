@@ -256,6 +256,7 @@ public final class StudentFrame extends JFrame {
     if (checking || busy || token == null) return;
     checking = true;
     String access = token;
+    long checkedSession = studentSession;
     long version = screenVersion;
     new SwingWorker<JsonObject, Void>() {
       @Override
@@ -269,7 +270,7 @@ public final class StudentFrame extends JFrame {
         if (closing || version != screenVersion || !Objects.equals(access, token) || busy) return;
         try {
           JsonObject result = get();
-          if (studentSession == 0) return;
+          if (studentSession == 0 || checkedSession != studentSession) return;
           for (JsonElement item : result.getAsJsonArray("sessions")) {
             JsonObject row = item.getAsJsonObject();
             if (row.get("id").getAsLong() == studentSession
@@ -278,7 +279,13 @@ public final class StudentFrame extends JFrame {
               return;
             }
           }
-          showClassSelection("Buổi đã kết thúc hoặc phiên trên máy này đã đóng.");
+          var notice = SessionEndNotice.fromStatus(result, studentSession);
+          showClassSelection(notice.title());
+          JOptionPane.showMessageDialog(
+              StudentFrame.this,
+              notice.message(),
+              notice.title(),
+              notice.removed() ? JOptionPane.WARNING_MESSAGE : JOptionPane.INFORMATION_MESSAGE);
         } catch (Exception error) {
           Throwable cause = error.getCause() == null ? error : error.getCause();
           if (expired(cause)) showLogin("Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.");
@@ -331,8 +338,7 @@ public final class StudentFrame extends JFrame {
   }
 
   private boolean expired(Throwable error) {
-    return error instanceof ClassroomClient.RequestException request
-        && (request.statusCode() == 401 || request.statusCode() == 403);
+    return error instanceof ClassroomClient.RequestException request && request.loginExpired();
   }
 
   private <T> void perform(Callable<T> task, Consumer<T> completed) {
@@ -365,6 +371,8 @@ public final class StudentFrame extends JFrame {
                 cause.getMessage(),
                 "Không thực hiện được",
                 JOptionPane.ERROR_MESSAGE);
+            if (cause instanceof ClassroomClient.RequestException request
+                && request.statusCode() == 403) refreshSessionStatus();
           }
         }
       }
@@ -374,9 +382,11 @@ public final class StudentFrame extends JFrame {
   private void updateAvailability() {
     boolean connected = agent.registered();
     boolean available = connected && !busy && !closing;
-    connection.setText(connected ? "Đã kết nối máy chủ" : "Đang kết nối máy chủ…");
+    connection.setText(connected ? "Đã kết nối máy chủ" : "Chưa kết nối máy chủ");
+    connection.setToolTipText(agent.connectionMessage());
     connection.setForeground(connected ? AppTheme.PRIMARY : AppTheme.MUTED);
     login.setConnection(connection.getText(), connected);
+    if (!connected && !busy) status.setText(agent.connectionMessage());
     login.setBusy(busy);
     selection.setAvailable(available && token != null);
     study.setAvailable(available && studentSession != 0);

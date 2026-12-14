@@ -158,6 +158,10 @@ public final class TeacherFrame extends JFrame {
     timer.start();
     addWindowListener(
         new WindowAdapter() {
+          public void windowClosed(WindowEvent e) {
+            timer.stop();
+          }
+
           public void windowClosing(WindowEvent e) {
             if (JOptionPane.showConfirmDialog(
                     TeacherFrame.this,
@@ -279,12 +283,17 @@ public final class TeacherFrame extends JFrame {
             () -> guarded(() -> new RuleDialog(this, classId()).setVisible(true)),
             () -> guarded(this::exportReport),
             () -> showPage(TeacherPage.ERRORS)));
-    showEndedClasses = false;
+    showEndedClasses = true;
     JPopupMenu classOptions = new JPopupMenu();
     menuItem(classOptions, "Tạo buổi mới", this::startClass);
     menuItem(classOptions, "Tải lại danh sách buổi", this::loadClasses);
+    menuItem(classOptions, "Lịch sử các buổi và ghi chú", this::showClassHistory);
     menuItem(classOptions, "Xuất báo cáo", this::exportReport);
-    JCheckBoxMenuItem includeEnded = new JCheckBoxMenuItem("Hiện buổi đã kết thúc");
+    JCheckBoxMenuItem includeEnded = new JCheckBoxMenuItem("Hiện buổi đã kết thúc", true);
+    menuItem(
+        classOptions,
+        "Danh sách lớp, quyền truy cập và ghi chú",
+        () -> new ClassRosterDialog(this, classId()).setVisible(true));
     includeEnded.addActionListener(
         e -> {
           showEndedClasses = includeEnded.isSelected();
@@ -346,6 +355,16 @@ public final class TeacherFrame extends JFrame {
     contextActions.removeAll();
     targetedActions.clear();
     if (selected == TeacherPage.CLASSROOM) {
+      button(
+          contextActions,
+          "Danh sách lớp",
+          () -> new ClassRosterDialog(this, classId()).setVisible(true),
+          false);
+      button(
+          contextActions,
+          "Màn hình trực tiếp",
+          () -> new LiveScreensDialog(this, classId(), null).setVisible(true),
+          false);
       workspace.setHint("Nhấp đúp sinh viên hoặc chọn dòng để mở hồ sơ và thao tác.");
       targetButton("Xem hồ sơ", this::openStudent, students, false, true)
           .setIcon(TeacherIcons.icon("users", 18, Color.WHITE));
@@ -355,6 +374,8 @@ public final class TeacherFrame extends JFrame {
     } else if (selected == TeacherPage.VIOLATIONS) {
       targetButton("Xem xét sự việc", violationActions::review, violations, false, true)
           .setIcon(TeacherIcons.icon("eye", 18, Color.WHITE));
+    } else if (selected == TeacherPage.HISTORY) {
+      button(contextActions, "Lịch sử các buổi", this::showClassHistory, false);
     } else if (selected == TeacherPage.EVIDENCE) {
       targetButton("Mở ảnh bằng chứng", violationActions::openEvidence, evidence, false, true)
           .setIcon(TeacherIcons.icon("image", 18, Color.WHITE));
@@ -563,20 +584,33 @@ public final class TeacherFrame extends JFrame {
   }
 
   private void startClass() {
-    JTextField name = new JTextField();
-    JComboBox<String> type = new JComboBox<>(new String[] {"Buổi học", "Kiểm tra"});
-    if (JOptionPane.showConfirmDialog(
-            this,
-            new Object[] {"Tên buổi", name, "Loại", type},
-            "Tạo buổi",
-            JOptionPane.OK_CANCEL_OPTION)
-        != JOptionPane.OK_OPTION) return;
-    String title = name.getText();
-    String kind = type.getSelectedIndex() == 0 ? "CLASS" : "EXAM";
+    new CreateClassDialog(this, this::loadClasses).setVisible(true);
+  }
+
+  private void showClassHistory() {
+    JDialog dialog = new JDialog(this, "Lịch sử các buổi", false);
+    DataTable data =
+        new DataTable(
+            new String[] {"id", "name", "type", "started_at", "ended_at", "notes"},
+            new String[] {"Mã", "Buổi", "Loại", "Bắt đầu", "Kết thúc", "Ghi chú"});
+    dialog.add(data);
+    JButton open = AppTheme.button("Mở buổi được chọn", true);
+    open.addActionListener(
+        e -> {
+          if (data.table.getSelectedRow() < 0) return;
+          showEndedClasses = true;
+          loadClasses(data.selected().get("id").getAsLong());
+          dialog.dispose();
+        });
+    dialog.add(open, BorderLayout.SOUTH);
+    dialog.setSize(1000, 600);
+    dialog.setLocationRelativeTo(this);
+    dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
     SwingTasks.run(
-        this,
-        () -> call("classes/start", JsonCodec.object("name", title, "type", kind)),
-        r -> loadClasses(r.get("id").getAsLong()));
+        dialog,
+        () -> call("classes/list", JsonCodec.object()),
+        r -> data.setRows(r.getAsJsonArray("classes")));
+    dialog.setVisible(true);
   }
 
   private void endClass() {
@@ -622,6 +656,25 @@ public final class TeacherFrame extends JFrame {
     createAccount(() -> {});
   }
 
+  void removeStudent(JsonObject student, boolean block) {
+    if (JOptionPane.showConfirmDialog(
+            this,
+            (block ? "Đưa ra và chặn vào lại: " : "Đưa ra khỏi buổi: ")
+                + student.get("full_name").getAsString()
+                + "?",
+            "Quản lý truy cập",
+            JOptionPane.YES_NO_OPTION)
+        != JOptionPane.YES_OPTION) return;
+    SwingTasks.run(
+        this,
+        () ->
+            call(
+                "students/kick",
+                JsonCodec.object(
+                    "studentSessionId", student.get("id").getAsLong(), "blocked", block ? 1 : 0)),
+        r -> refresh());
+  }
+
   void createAccount(Runnable completed) {
     JTextField username = new JTextField(), name = new JTextField();
     JPasswordField password = new JPasswordField();
@@ -629,7 +682,7 @@ public final class TeacherFrame extends JFrame {
     if (JOptionPane.showConfirmDialog(
             this,
             new Object[] {
-              "Tên đăng nhập",
+              "Tên đăng nhập hoặc email (tối đa 50 ký tự)",
               username,
               "Họ tên",
               name,

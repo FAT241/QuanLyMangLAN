@@ -42,6 +42,7 @@ public final class MonitoringService {
     cleanup();
     if (!Set.of(
             "GET_SCREENSHOT",
+            "GET_LIVE_SCREEN",
             "GET_PROCESSES",
             "GET_WEB_HISTORY",
             "LOCK_SCREEN",
@@ -114,12 +115,24 @@ public final class MonitoringService {
       throw new SecurityException("Không có kết quả hoặc kết quả đã hết hạn");
     // Kết quả đã chụp đúng phiên vẫn được xem/gắn bằng chứng sau khi buổi kết thúc.
     classroom.requireSessionTeacher(teacher, item.studentSessionId());
+    if (item.type().equals("GET_LIVE_SCREEN")) {
+      var target = classroom.requireMonitoredMachine(teacher, item.studentSessionId());
+      var machine = machines.get(target.machineId());
+      if (machine == null
+          || !machine.online()
+          || !target.agentSession().equals(machine.sessionId())) {
+        pending.remove(id);
+        throw new SecurityException("Màn hình đã ngắt kết nối");
+      }
+    }
     if (!item.result().isDone()) return JsonCodec.object("status", "PENDING");
     try {
       return JsonCodec.object("status", "COMPLETED", "result", item.result().join());
     } catch (CompletionException | CancellationException e) {
       return JsonCodec.object(
           "status", "FAILED", "error", "Không có phản hồi hợp lệ trong thời gian chờ");
+    } finally {
+      if (item.type().equals("GET_LIVE_SCREEN")) pending.remove(id);
     }
   }
 

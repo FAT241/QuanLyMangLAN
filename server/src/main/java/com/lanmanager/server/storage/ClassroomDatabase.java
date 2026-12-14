@@ -31,7 +31,9 @@ public final class ClassroomDatabase implements AutoCloseable {
             "V002__classroom.sql",
             "V003__classroom_features.sql",
             "V004__evidence_retention.sql",
-            "V005__report_views.sql"
+            "V005__report_views.sql",
+            "V006__class_access.sql",
+            "V007__class_email_list.sql"
           };
           for (int i = 0; i < files.length; i++) {
             int version = i + 1;

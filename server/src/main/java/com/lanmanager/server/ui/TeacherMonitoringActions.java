@@ -45,6 +45,10 @@ final class TeacherMonitoringActions {
   }
 
   void showScreen(JsonObject student) {
+    new LiveScreensDialog(view, student.get("class_id").getAsLong(), student).setVisible(true);
+  }
+
+  void captureScreen(JsonObject student) {
     long id = student.get("id").getAsLong();
     String access = view.token;
     SwingTasks.run(

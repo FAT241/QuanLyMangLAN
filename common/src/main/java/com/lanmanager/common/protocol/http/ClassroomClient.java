@@ -8,14 +8,20 @@ public final class ClassroomClient {
   /** Giao diện phân biệt phiên hết hạn với lỗi mạng để đưa về màn hình đăng nhập. */
   public static final class RequestException extends IOException {
     private final int statusCode;
+    private final String errorCode;
 
-    RequestException(int statusCode, String message) {
+    RequestException(int statusCode, String errorCode, String message) {
       super(message);
       this.statusCode = statusCode;
+      this.errorCode = errorCode;
     }
 
     public int statusCode() {
       return statusCode;
+    }
+
+    public boolean loginExpired() {
+      return statusCode == 401 || errorCode.equals("LOGIN_EXPIRED");
     }
   }
 
@@ -31,9 +37,13 @@ public final class ClassroomClient {
     JsonObject result = response.json();
     if (response.status() >= 400) {
       String message = "Yêu cầu bị từ chối (" + response.status() + ")";
-      if (result.has("error") && result.get("error").isJsonObject())
+      String code = "";
+      if (result.has("error") && result.get("error").isJsonObject()) {
         message = result.getAsJsonObject("error").get("message").getAsString();
-      throw new RequestException(response.status(), message);
+        if (result.getAsJsonObject("error").has("code"))
+          code = result.getAsJsonObject("error").get("code").getAsString();
+      }
+      throw new RequestException(response.status(), code, message);
     }
     return result;
   }

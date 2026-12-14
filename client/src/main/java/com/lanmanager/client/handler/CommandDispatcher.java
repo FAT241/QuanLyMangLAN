@@ -28,6 +28,7 @@ public final class CommandDispatcher {
             case "GET_ACTIVITY" ->
                 new com.lanmanager.client.collector.ActivityCollector(config).collect(payload);
             case "GET_SCREENSHOT" -> new ScreenCaptureCollector().capture();
+            case "GET_LIVE_SCREEN" -> new ScreenCaptureCollector().capture(true);
             case "GET_PROCESSES" -> new ProcessCollector().collect();
             case "GET_WEB_HISTORY" -> {
               if (!config.flag("allowWebHistory", true))

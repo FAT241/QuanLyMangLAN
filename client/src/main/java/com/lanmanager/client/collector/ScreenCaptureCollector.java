@@ -11,6 +11,10 @@ import javax.imageio.ImageIO;
 /** Ảnh chỉ được chụp khi có yêu cầu, giảm kích thước trước khi truyền. */
 public final class ScreenCaptureCollector {
   public JsonObject capture() throws Exception {
+    return capture(false);
+  }
+
+  public JsonObject capture(boolean cursor) throws Exception {
     if (GraphicsEnvironment.isHeadless()) throw new IllegalStateException("SCREEN_UNAVAILABLE");
     Rectangle screen = new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
     BufferedImage original = new Robot().createScreenCapture(screen);
@@ -24,6 +28,13 @@ public final class ScreenCaptureCollector {
     Graphics2D graphics = image.createGraphics();
     try {
       graphics.drawImage(original, 0, 0, image.getWidth(), image.getHeight(), null);
+      if (cursor && MouseInfo.getPointerInfo() != null) {
+        Point point = MouseInfo.getPointerInfo().getLocation();
+        int x = (int) (point.x * scale), y = (int) (point.y * scale);
+        graphics.setColor(Color.YELLOW);
+        graphics.setStroke(new BasicStroke(2));
+        graphics.drawOval(x - 7, y - 7, 14, 14);
+      }
     } finally {
       graphics.dispose();
       original.flush();

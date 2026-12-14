@@ -75,6 +75,7 @@ class BackendTest {
                   "-cp",
                   classpath,
                   "com.lanmanager.client.ClientAgentApplication",
+                  "--headless",
                   clientConfig.toString())
               .redirectErrorStream(true)
               .redirectOutput(temp.resolve("agent.log").toFile())

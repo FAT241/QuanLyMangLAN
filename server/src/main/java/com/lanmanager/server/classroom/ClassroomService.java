@@ -2,6 +2,7 @@ package com.lanmanager.server.classroom;
 
 import com.google.gson.*;
 import com.lanmanager.common.protocol.json.JsonCodec;
+import com.lanmanager.common.validation.ClassEmailList;
 import com.lanmanager.server.account.AccountService;
 import com.lanmanager.server.account.AccountService.User;
 import com.lanmanager.server.service.MachineRegistry;
@@ -22,15 +23,38 @@ public final class ClassroomService {
   }
 
   public synchronized long startClass(User teacher, String name, String type) throws SQLException {
+    return startClass(teacher, name, type, false, "");
+  }
+
+  public synchronized long startClass(
+      User teacher, String name, String type, boolean restricted, String emailText)
+      throws SQLException {
     AccountService.requireTeacher(teacher);
     if (name.isBlank() || name.length() > 200 || !Set.of("CLASS", "EXAM").contains(type))
       throw new IllegalArgumentException("Tên hoặc loại buổi không hợp lệ");
-    return database.insert(
-        "INSERT INTO class_sessions(name,type,teacher_id,started_at) VALUES(?,?,?,?)",
-        name,
-        type,
-        teacher.id(),
-        System.currentTimeMillis());
+    var parsed = ClassEmailList.parse(emailText);
+    if (restricted || !emailText.isBlank()) parsed.requireValid();
+    long[] created = new long[1];
+    database.transaction(
+        () -> {
+          created[0] =
+              database.insert(
+                  "INSERT INTO class_sessions(name,type,teacher_id,started_at,restricted)"
+                      + " VALUES(?,?,?,?,?)",
+                  name.trim(),
+                  type,
+                  teacher.id(),
+                  System.currentTimeMillis(),
+                  restricted ? 1 : 0);
+          for (String email : parsed.emails()) {
+            // Không cấp quyền nếu hai tài khoản cũ dùng cùng email khác chữ hoa/thường.
+            if (database.query("SELECT id FROM accounts WHERE lower(username)=?", email).size() > 1)
+              throw new IllegalArgumentException("Email đang trùng ở nhiều tài khoản: " + email);
+            database.execute(
+                "INSERT INTO class_email_members(class_id,email) VALUES(?,?)", created[0], email);
+          }
+        });
+    return created[0];
   }
 
   public synchronized void endClass(User teacher, long id) throws SQLException {
@@ -85,6 +109,17 @@ public final class ClassroomService {
     if (machine == null || !machine.online())
       throw new SecurityException("Máy con chưa đăng ký hoặc mất kết nối");
     if (database
+        .query(
+            "SELECT c.id FROM class_sessions c LEFT JOIN class_members m ON m.class_id=c.id AND"
+                + " m.account_id=? WHERE c.id=? AND COALESCE(m.blocked,0)=0 AND (c.restricted=0 OR"
+                + " m.account_id IS NOT NULL OR EXISTS (SELECT 1 FROM class_email_members e JOIN"
+                + " accounts a ON lower(a.username)=e.email WHERE e.class_id=c.id AND a.id=?))",
+            student.id(),
+            classId,
+            student.id())
+        .isEmpty())
+      throw new SecurityException("Bạn chưa được cấp quyền hoặc đã bị chặn khỏi buổi này");
+    if (database
         .query("SELECT id FROM class_sessions WHERE id=? AND ended_at IS NULL", classId)
         .isEmpty()) throw new IllegalArgumentException("Buổi học không mở");
     if (!database
@@ -96,16 +131,26 @@ public final class ClassroomService {
         .isEmpty())
       throw new IllegalStateException("Sinh viên hoặc máy đã có phiên; kết thúc phiên cũ trước");
     long now = System.currentTimeMillis();
-    return database.insert(
-        "INSERT INTO"
-            + " student_sessions(account_id,machine_id,agent_session,class_id,signed_in_at,last_seen_at)"
-            + " VALUES(?,?,?,?,?,?)",
-        student.id(),
-        machine.id(),
-        machine.sessionId(),
-        classId,
-        now,
-        now);
+    long[] joined = new long[1];
+    database.transaction(
+        () -> {
+          database.execute(
+              "INSERT INTO class_members(class_id,account_id) VALUES(?,?) ON CONFLICT DO NOTHING",
+              classId,
+              student.id());
+          joined[0] =
+              database.insert(
+                  "INSERT INTO"
+                      + " student_sessions(account_id,machine_id,agent_session,class_id,signed_in_at,last_seen_at)"
+                      + " VALUES(?,?,?,?,?,?)",
+                  student.id(),
+                  machine.id(),
+                  machine.sessionId(),
+                  classId,
+                  now,
+                  now);
+        });
+    return joined[0];
   }
 
   public synchronized void leaveClass(User student, long id) throws SQLException {
@@ -294,8 +339,155 @@ public final class ClassroomService {
         ? database.query(
             "SELECT * FROM class_sessions WHERE teacher_id=? ORDER BY id DESC", user.id())
         : database.query(
-            "SELECT id,name,type,started_at,ended_at FROM class_sessions WHERE ended_at IS NULL"
-                + " ORDER BY id DESC");
+            "SELECT c.id,c.name,c.type,c.started_at,c.ended_at FROM class_sessions c LEFT JOIN"
+                + " class_members m ON m.class_id=c.id AND m.account_id=? WHERE c.ended_at IS NULL"
+                + " AND COALESCE(m.blocked,0)=0 AND (c.restricted=0 OR m.account_id IS NOT NULL OR"
+                + " EXISTS (SELECT 1 FROM class_email_members e JOIN accounts a ON"
+                + " lower(a.username)=e.email WHERE e.class_id=c.id AND a.id=?)) ORDER BY c.id"
+                + " DESC",
+            user.id(),
+            user.id());
+  }
+
+  public synchronized JsonObject roster(User teacher, long classId, MachineRegistry machines)
+      throws SQLException {
+    requireClassTeacher(teacher, classId);
+    JsonArray rows =
+        database.query(
+            "SELECT a.id,a.username,a.full_name,COALESCE(m.blocked,0) AS blocked, s.id AS"
+                + " student_session_id,s.machine_id,s.agent_session FROM accounts a LEFT JOIN"
+                + " class_members m ON m.account_id=a.id AND m.class_id=? LEFT JOIN"
+                + " student_sessions s ON s.account_id=a.id AND s.class_id=? AND s.ended_at IS NULL"
+                + " WHERE a.role='STUDENT' AND (m.account_id IS NOT NULL OR s.id IS NOT NULL"
+                + " OR EXISTS(SELECT 1 FROM class_email_members e WHERE e.class_id=?"
+                + " AND e.email=lower(a.username))) ORDER"
+                + " BY a.full_name",
+            classId,
+            classId,
+            classId);
+    int connected = 0, blocked = 0;
+    for (var entry : rows) {
+      var row = entry.getAsJsonObject();
+      boolean denied = row.get("blocked").getAsInt() == 1;
+      var machine =
+          row.get("machine_id").isJsonNull()
+              ? null
+              : machines.get(row.get("machine_id").getAsString());
+      boolean online =
+          !denied
+              && machine != null
+              && machine.online()
+              && machine.sessionId().equals(row.get("agent_session").getAsString());
+      row.addProperty("connection", denied ? "Đã chặn" : online ? "Đã kết nối" : "Chưa kết nối");
+      if (online) connected++;
+      if (denied) blocked++;
+    }
+    for (var pending :
+        database.query(
+            "SELECT e.email FROM class_email_members e WHERE e.class_id=? AND NOT EXISTS"
+                + " (SELECT 1 FROM accounts a WHERE lower(a.username)=e.email AND a.role='STUDENT')"
+                + " ORDER BY e.email",
+            classId)) {
+      rows.add(
+          JsonCodec.object(
+              "id",
+              null,
+              "full_name",
+              "Chưa có tài khoản",
+              "username",
+              pending.getAsJsonObject().get("email").getAsString(),
+              "blocked",
+              0,
+              "connection",
+              "Chưa có tài khoản"));
+    }
+    var settings =
+        database
+            .query("SELECT restricted,notes,ended_at FROM class_sessions WHERE id=?", classId)
+            .get(0);
+    return JsonCodec.object(
+        "rows",
+        rows,
+        "connected",
+        connected,
+        "missing",
+        rows.size() - connected - blocked,
+        "blocked",
+        blocked,
+        "settings",
+        settings);
+  }
+
+  public synchronized void setMember(User teacher, long classId, String username, boolean blocked)
+      throws SQLException {
+    requireClassTeacher(teacher, classId);
+    var accounts =
+        database.query(
+            "SELECT id FROM accounts WHERE username=? AND role='STUDENT'", username.trim());
+    if (accounts.isEmpty())
+      throw new IllegalArgumentException(
+          "Chưa có tài khoản sinh viên với email/tên đăng nhập này. Tạo tài khoản trước.");
+    long accountId = accounts.get(0).getAsJsonObject().get("id").getAsLong();
+    database.transaction(
+        () -> {
+          database.execute(
+              "INSERT INTO class_members(class_id,account_id,blocked) VALUES(?,?,?)"
+                  + " ON CONFLICT(class_id,account_id) DO UPDATE SET blocked=EXCLUDED.blocked",
+              classId,
+              accountId,
+              blocked ? 1 : 0);
+          if (blocked)
+            database.execute(
+                "UPDATE student_sessions SET ended_at=?,end_reason='CLASS_BLOCKED'"
+                    + " WHERE class_id=? AND account_id=? AND ended_at IS NULL",
+                System.currentTimeMillis(),
+                classId,
+                accountId);
+        });
+  }
+
+  public synchronized void kick(User teacher, long sessionId, boolean block) throws SQLException {
+    requireSessionTeacher(teacher, sessionId);
+    var row =
+        database
+            .query(
+                "SELECT s.class_id,a.username FROM student_sessions s JOIN accounts a ON"
+                    + " a.id=s.account_id WHERE s.id=?",
+                sessionId)
+            .get(0)
+            .getAsJsonObject();
+    if (block)
+      setMember(teacher, row.get("class_id").getAsLong(), row.get("username").getAsString(), true);
+    else
+      database.execute(
+          "UPDATE student_sessions SET ended_at=?,end_reason='REMOVED_BY_TEACHER' WHERE id=? AND"
+              + " ended_at IS NULL",
+          System.currentTimeMillis(),
+          sessionId);
+  }
+
+  public synchronized void settings(User teacher, long classId, boolean restricted, String notes)
+      throws SQLException {
+    requireClassTeacher(teacher, classId);
+    if (notes.length() > 8000) throw new IllegalArgumentException("Ghi chú tối đa 8000 ký tự");
+    database.transaction(
+        () -> {
+          database.execute(
+              "UPDATE class_sessions SET restricted=?,notes=? WHERE id=?",
+              restricted ? 1 : 0,
+              notes,
+              classId);
+          if (restricted)
+            database.execute(
+                "UPDATE student_sessions s SET ended_at=?,end_reason='ACCESS_REVOKED' WHERE"
+                    + " class_id=? AND ended_at IS NULL AND NOT EXISTS(SELECT 1 FROM class_members"
+                    + " m WHERE m.class_id=s.class_id AND m.account_id=s.account_id AND"
+                    + " m.blocked=0) AND NOT EXISTS(SELECT 1 FROM class_email_members e"
+                    + " JOIN accounts a ON lower(a.username)=e.email WHERE e.class_id=s.class_id"
+                    + " AND a.id=s.account_id)",
+                System.currentTimeMillis(),
+                classId);
+        });
   }
 
   public record MonitoredMachine(String machineId, String agentSession) {}
@@ -340,6 +532,12 @@ public final class ClassroomService {
     return JsonCodec.object(
         "sessions",
         rows,
+        "closedSessions",
+        database.query(
+            "SELECT s.id,s.class_id,s.machine_id,s.ended_at,s.end_reason,c.name AS class_name"
+                + " FROM student_sessions s JOIN class_sessions c ON c.id=s.class_id"
+                + " WHERE s.account_id=? AND s.ended_at IS NOT NULL ORDER BY s.id DESC LIMIT 50",
+            student.id()),
         "attempts",
         database.query(
             "SELECT * FROM exam_attempts WHERE account_id=? ORDER BY id DESC LIMIT 50",

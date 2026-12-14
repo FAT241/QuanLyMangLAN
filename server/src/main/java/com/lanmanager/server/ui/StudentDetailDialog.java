@@ -44,6 +44,7 @@ final class StudentDetailDialog extends JDialog {
     screen.addActionListener(e -> monitor.showScreen(student));
     actions.add(screen);
     JPopupMenu menu = new JPopupMenu();
+    item(menu, "Chụp ảnh bằng chứng", "image", live, () -> monitor.captureScreen(student));
     item(
         menu,
         "Xem ứng dụng / đóng ứng dụng",
@@ -52,6 +53,8 @@ final class StudentDetailDialog extends JDialog {
         () -> monitor.showProcesses(student));
     item(menu, "Lấy lịch sử trình duyệt", "globe", live, () -> monitor.readHistory(student));
     item(menu, "Khóa màn hình", "lock", live, () -> monitor.lockScreen(student));
+    item(menu, "Đưa ra khỏi buổi", "log-out", live, () -> teacher.removeStudent(student, false));
+    item(menu, "Đưa ra và chặn vào lại", "lock", live, () -> teacher.removeStudent(student, true));
     menu.addSeparator();
     item(
         menu,

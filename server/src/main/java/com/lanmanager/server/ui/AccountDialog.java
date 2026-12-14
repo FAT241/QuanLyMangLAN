@@ -10,8 +10,10 @@ final class AccountDialog extends JDialog {
   private final TeacherFrame teacher;
   private final DataTable data =
       new DataTable(
-          new String[] {"id", "username", "full_name", "role", "display_enabled"},
-          new String[] {"Mã", "Tài khoản", "Họ tên", "Vai trò", "Trạng thái"});
+          new String[] {"id", "username", "full_name", "role", "display_enabled", "participation"},
+          new String[] {
+            "Mã", "Tài khoản / Email", "Họ tên", "Vai trò", "Quyền đăng nhập", "Tham gia"
+          });
 
   AccountDialog(TeacherFrame teacher) {
     super(teacher, "Quản lý tài khoản", false);
@@ -66,7 +68,7 @@ final class AccountDialog extends JDialog {
             var row = item.getAsJsonObject();
             row.addProperty(
                 "display_enabled",
-                row.get("enabled").getAsInt() == 1 ? "Đang hoạt động" : "Đã khóa");
+                row.get("enabled").getAsInt() == 1 ? "Được phép đăng nhập" : "Đã khóa");
           }
           data.setRows(rows);
         });

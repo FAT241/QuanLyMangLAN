@@ -18,6 +18,10 @@ public final class ClassroomApi {
 
   private static final Set<String> PATHS =
       Set.of(
+          "classes/roster",
+          "classes/member",
+          "classes/settings",
+          "students/kick",
           "exams/start",
           "exams/submit",
           "history/page",
@@ -108,9 +112,44 @@ public final class ClassroomApi {
               "expiresInSeconds",
               28800));
     String accessToken = request.headers().get("x-user-token");
-    var user = accounts.authenticate(accessToken);
+    AccountService.User user;
+    try {
+      user = accounts.authenticate(accessToken);
+    } catch (SecurityException error) {
+      return new Response(403, error("LOGIN_EXPIRED", error.getMessage()));
+    }
     long id;
     switch (route) {
+      case "classes/roster" -> {
+        return new Response(200, classroom.roster(user, number(body, "classId"), machines));
+      }
+      case "classes/member" -> {
+        classroom.setMember(
+            user,
+            number(body, "classId"),
+            JsonCodec.requiredText(body, "username", 50),
+            JsonCodec.requiredLong(body, "blocked", 0, 1) == 1);
+        return ok();
+      }
+      case "classes/settings" -> {
+        if (!body.has("notes")
+            || !body.get("notes").isJsonPrimitive()
+            || !body.getAsJsonPrimitive("notes").isString())
+          throw new IllegalArgumentException("Ghi chú phải là văn bản");
+        classroom.settings(
+            user,
+            number(body, "classId"),
+            JsonCodec.requiredLong(body, "restricted", 0, 1) == 1,
+            body.get("notes").getAsString());
+        return ok();
+      }
+      case "students/kick" -> {
+        classroom.kick(
+            user,
+            number(body, "studentSessionId"),
+            JsonCodec.requiredLong(body, "blocked", 0, 1) == 1);
+        return ok();
+      }
       case "students/page" -> {
         return new Response(
             200,
@@ -206,7 +245,7 @@ public final class ClassroomApi {
                     body.getAsJsonObject("payload"))));
       }
       case "monitor/request" -> {
-        if (!Set.of("GET_SCREENSHOT", "GET_PROCESSES", "GET_WEB_HISTORY")
+        if (!Set.of("GET_SCREENSHOT", "GET_LIVE_SCREEN", "GET_PROCESSES", "GET_WEB_HISTORY")
             .contains(JsonCodec.requiredText(body, "type", 50)))
           throw new IllegalArgumentException("Lệnh theo dõi không hợp lệ");
         return new Response(
@@ -245,7 +284,9 @@ public final class ClassroomApi {
               classroom.startClass(
                   user,
                   JsonCodec.requiredText(body, "name", 200),
-                  JsonCodec.requiredText(body, "type", 10));
+                  JsonCodec.requiredText(body, "type", 10),
+                  body.has("restricted") && JsonCodec.requiredLong(body, "restricted", 0, 1) == 1,
+                  body.has("emails") ? JsonCodec.requiredText(body, "emails", 64000) : "");
       case "classes/end" -> {
         classroom.endClass(user, number(body, "classId"));
         return ok();

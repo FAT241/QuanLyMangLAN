@@ -12,6 +12,7 @@ public final class RequestService {
           "TERMINATE_PROCESS",
           "GET_WEB_HISTORY",
           "GET_SCREENSHOT",
+          "GET_LIVE_SCREEN",
           "GET_PROCESSES",
           "LOCK_SCREEN");
 
@@ -75,6 +76,8 @@ public final class RequestService {
     if (p.result != null) return p.result.equals(body);
     p.result = body.deepCopy();
     p.future.complete(p.result);
+    if (p.command.get("type").getAsString().equals("GET_LIVE_SCREEN"))
+      pending.remove(body.get("commandId").getAsString());
     return true;
   }
 

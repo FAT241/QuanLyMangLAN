@@ -11,6 +11,7 @@ import java.net.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import org.slf4j.*;
 
 public final class ClientAgent implements AutoCloseable {
@@ -35,21 +36,32 @@ public final class ClientAgent implements AutoCloseable {
           r -> new Thread(r, "command-worker"));
   private final AtomicLong sequence = new AtomicLong();
   private final Map<String, Boolean> seen = Collections.synchronizedMap(new LinkedHashMap<>());
-  private final CommandDispatcher dispatcher;
+  private final Function<JsonObject, JsonObject> dispatcher;
   private volatile Session session;
   private volatile boolean running = true;
   private long nextAttempt;
   private volatile long nextHeartbeat;
   private int backoff = 2;
+  private long nextPoll, liveUntil;
+  private volatile String connectionMessage = "Đang tìm máy chủ…";
+
+  public String connectionMessage() {
+    return connectionMessage;
+  }
 
   public ClientAgent(ApplicationConfig config) throws Exception {
+    this(config, new CommandDispatcher(config)::handle);
+  }
+
+  ClientAgent(ApplicationConfig config, Function<JsonObject, JsonObject> dispatcher)
+      throws Exception {
     this.config = config;
     machineId = config.machineId();
-    dispatcher = new CommandDispatcher(config);
+    this.dispatcher = dispatcher;
     udp = new DatagramSocket(config.number("udp.client.port", 9879, 0, 65535));
     listener = new Thread(this::listen, "client-udp");
     listener.start();
-    scheduler.scheduleWithFixedDelay(this::poll, 0, 1, TimeUnit.SECONDS);
+    scheduler.scheduleWithFixedDelay(this::poll, 0, 100, TimeUnit.MILLISECONDS);
     scheduler.scheduleWithFixedDelay(this::heartbeat, 0, 200, TimeUnit.MILLISECONDS);
   }
 
@@ -102,6 +114,7 @@ public final class ClientAgent implements AutoCloseable {
                 udp.getLocalPort()),
             Map.of("X-Lan-Token", config.text("token", "lan-demo-token")));
     if (result.status() == 403) {
+      connectionMessage = "Sai mã truy cập máy chủ — kiểm tra token trong cấu hình client";
       LOG.error("Mã truy cập sai; sửa cấu hình và khởi động lại máy con");
       nextAttempt = Long.MAX_VALUE;
       return;
@@ -116,6 +129,7 @@ public final class ClientAgent implements AutoCloseable {
             (int) JsonCodec.requiredLong(body, "heartbeatIntervalSeconds", 1, 30));
     seen.clear();
     backoff = 2;
+    connectionMessage = "Đã kết nối máy chủ " + host;
     sequence.set(0);
     nextHeartbeat = 0;
     LOG.info("Máy con đang được quản lý bởi máy chủ {}", host);
@@ -129,6 +143,9 @@ public final class ClientAgent implements AutoCloseable {
         if (System.nanoTime() >= nextAttempt) register();
         return;
       }
+      long now = System.nanoTime();
+      if (now < nextPoll) return;
+      nextPoll = now + TimeUnit.MILLISECONDS.toNanos(now < liveUntil ? 100 : 1000);
       var response =
           current
               .transport()
@@ -141,6 +158,10 @@ public final class ClientAgent implements AutoCloseable {
       if (response.status() != 200)
         throw new IOException("Không nhận được lệnh: " + response.status());
       JsonObject command = response.json();
+      if ("GET_LIVE_SCREEN".equals(command.get("type").getAsString())) {
+        liveUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        nextPoll = 0;
+      }
       String id = JsonCodec.requiredText(command, "commandId", 100);
       synchronized (seen) {
         if (seen.containsKey(id)) return;
@@ -158,7 +179,7 @@ public final class ClientAgent implements AutoCloseable {
   }
 
   private void execute(Session current, JsonObject command) {
-    JsonObject result = dispatcher.handle(command);
+    JsonObject result = dispatcher.apply(command);
     if (session != current || !running) return;
     try {
       var response =
@@ -172,6 +193,7 @@ public final class ClientAgent implements AutoCloseable {
   }
 
   private void reconnect(Session current, Exception e) {
+    connectionMessage = "Chưa kết nối: " + e.getMessage();
     if (session == current) {
       session = null;
       nextAttempt = System.nanoTime() + TimeUnit.SECONDS.toNanos(backoff);

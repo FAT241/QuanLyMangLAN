@@ -1,6 +1,7 @@
 package com.lanmanager.server.account;
 
 import com.google.gson.*;
+import com.lanmanager.common.validation.ClassEmailList;
 import com.lanmanager.server.storage.ClassroomDatabase;
 import java.security.*;
 import java.sql.SQLException;
@@ -24,7 +25,14 @@ public final class AccountService {
 
   public synchronized long createAccount(
       String username, String password, String fullName, String role) throws SQLException {
-    if (!username.matches("[a-zA-Z0-9_.-]{3,50}")
+    username = username.trim();
+    if (username.contains("@")) {
+      ClassEmailList.parse(username).requireValid();
+      username = username.toLowerCase(Locale.ROOT);
+      if (!database.query("SELECT id FROM accounts WHERE lower(username)=?", username).isEmpty())
+        throw new IllegalArgumentException("Email này đã có tài khoản.");
+    }
+    if (!username.matches("[a-zA-Z0-9_@.+-]{3,50}")
         || password.length() < 10
         || password.length() > 200
         || fullName.isBlank()
@@ -44,11 +52,16 @@ public final class AccountService {
   }
 
   public String login(String username, String password) throws SQLException {
+    username = username.trim();
     if (password.length() > 200) throw new SecurityException("Đăng nhập không hợp lệ");
     JsonArray rows =
-        database.query("SELECT * FROM accounts WHERE username=? AND enabled=1", username);
+        database.query(
+            username.contains("@")
+                ? "SELECT * FROM accounts WHERE lower(username)=lower(?) AND enabled=1"
+                : "SELECT * FROM accounts WHERE username=? AND enabled=1",
+            username);
     byte[] salt = new byte[16], expected = new byte[32];
-    JsonObject row = rows.isEmpty() ? null : rows.get(0).getAsJsonObject();
+    JsonObject row = rows.size() != 1 ? null : rows.get(0).getAsJsonObject();
     if (row != null) {
       salt = Base64.getDecoder().decode(row.get("salt").getAsString());
       expected = Base64.getDecoder().decode(row.get("password_hash").getAsString());
@@ -65,7 +78,7 @@ public final class AccountService {
         new Login(
             new User(
                 row.get("id").getAsLong(),
-                username,
+                row.get("username").getAsString(),
                 row.get("full_name").getAsString(),
                 row.get("role").getAsString()),
             System.currentTimeMillis() + 8 * 3600_000L));
@@ -89,7 +102,10 @@ public final class AccountService {
   public JsonArray listAccounts(User teacher) throws SQLException {
     requireTeacher(teacher);
     return database.query(
-        "SELECT id,username,full_name,role,enabled FROM accounts ORDER BY username");
+        "SELECT a.id,a.username,a.full_name,a.role,a.enabled, CASE WHEN EXISTS"
+            + " (SELECT 1 FROM student_sessions s WHERE s.account_id=a.id AND s.ended_at IS NULL)"
+            + " THEN 'Đang trong buổi' ELSE 'Không trong buổi' END AS participation"
+            + " FROM accounts a ORDER BY username");
   }
 
   public synchronized void setEnabled(User teacher, long accountId, boolean enabled)

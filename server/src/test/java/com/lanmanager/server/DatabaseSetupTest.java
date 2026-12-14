@@ -47,7 +47,7 @@ class DatabaseSetupTest {
       setup.initializeSchema(plan);
       assertThrows(IllegalStateException.class, () -> setup.createDatabase(administrator(), plan));
       try (var database = new ClassroomDatabase(plan.settings())) {
-        assertEquals(5, database.query("SELECT * FROM classroom_migrations").size());
+        assertEquals(7, database.query("SELECT * FROM classroom_migrations").size());
         assertTrue(database.query("SELECT * FROM v_student_sessions").isEmpty());
       }
       Path config = temp.resolve("server-local.properties");
