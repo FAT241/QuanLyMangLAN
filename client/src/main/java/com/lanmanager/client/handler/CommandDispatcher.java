@@ -24,7 +24,7 @@ public final class CommandDispatcher {
       JsonObject result =
           switch (type) {
             case "TERMINATE_PROCESS" ->
-                new ProcessControl(config.flag("dryRun", true)).terminate(payload);
+                new ProcessControl(config.flag("dryRun", false)).terminate(payload);
             case "GET_ACTIVITY" ->
                 new com.lanmanager.client.collector.ActivityCollector(config).collect(payload);
             case "GET_SCREENSHOT" -> new ScreenCaptureCollector().capture();
@@ -75,7 +75,7 @@ public final class CommandDispatcher {
     if (!System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("windows"))
       throw new IllegalStateException("UNSUPPORTED_OS");
     List<String> args = List.of("rundll32.exe", "user32.dll,LockWorkStation");
-    if (config.flag("dryRun", true)) {
+    if (config.flag("dryRun", false)) {
       LOG.info("Chế độ thử: {}", args);
       return JsonCodec.object("detail", "Chế độ thử, chưa thực hiện");
     }

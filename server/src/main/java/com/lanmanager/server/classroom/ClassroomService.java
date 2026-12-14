@@ -77,26 +77,53 @@ public final class ClassroomService {
         });
   }
 
-  /** Chỉ xóa buổi tạo nhầm; lịch sử tham gia và lượt thi phải được giữ lại. */
+  /** Xóa hẳn buổi học và toàn bộ dữ liệu tham gia, làm bài, hoạt động, đánh dấu liên quan. */
   public synchronized void deleteClass(User teacher, long id) throws SQLException {
     database.transaction(
         () -> {
           requireClassTeacher(teacher, id);
-          var data =
-              database.query(
-                  "SELECT 1 FROM student_sessions WHERE class_id=? UNION ALL SELECT 1 FROM"
-                      + " exam_attempts WHERE class_id=? UNION ALL SELECT 1 FROM rule_alerts a JOIN"
-                      + " monitor_rules r ON r.id=a.rule_id WHERE r.class_id=? UNION ALL SELECT 1"
-                      + " FROM rule_scan_offsets s JOIN monitor_rules r ON r.id=s.rule_id WHERE"
-                      + " r.class_id=? LIMIT 1",
-                  id,
-                  id,
-                  id,
-                  id);
-          if (!data.isEmpty())
-            throw new IllegalStateException(
-                "Buổi đã có dữ liệu tham gia hoặc làm bài nên không thể xóa. "
-                    + "Hãy kết thúc buổi; lịch sử sẽ được giữ để tra cứu.");
+          database.execute(
+              "DELETE FROM evidence WHERE violation_id IN"
+                  + " (SELECT v.id FROM violations v JOIN student_sessions s"
+                  + " ON s.id=v.student_session_id WHERE s.class_id=?)",
+              id);
+          database.execute(
+              "DELETE FROM teacher_actions WHERE violation_id IN"
+                  + " (SELECT v.id FROM violations v JOIN student_sessions s"
+                  + " ON s.id=v.student_session_id WHERE s.class_id=?)",
+              id);
+          database.execute(
+              "DELETE FROM violations WHERE student_session_id IN"
+                  + " (SELECT id FROM student_sessions WHERE class_id=?)",
+              id);
+          database.execute(
+              "DELETE FROM rule_alerts WHERE rule_id IN"
+                  + " (SELECT id FROM monitor_rules WHERE class_id=?)"
+                  + " OR activity_id IN (SELECT a.id FROM activity_records a"
+                  + " JOIN student_sessions s ON s.id=a.student_session_id WHERE s.class_id=?)",
+              id,
+              id);
+          database.execute(
+              "DELETE FROM rule_scan_offsets WHERE rule_id IN"
+                  + " (SELECT id FROM monitor_rules WHERE class_id=?)"
+                  + " OR student_session_id IN"
+                  + " (SELECT id FROM student_sessions WHERE class_id=?)",
+              id,
+              id);
+          database.execute(
+              "DELETE FROM activity_records WHERE student_session_id IN"
+                  + " (SELECT id FROM student_sessions WHERE class_id=?)",
+              id);
+          database.execute(
+              "DELETE FROM system_errors WHERE student_session_id IN"
+                  + " (SELECT id FROM student_sessions WHERE class_id=?)",
+              id);
+          database.execute(
+              "DELETE FROM control_actions WHERE student_session_id IN"
+                  + " (SELECT id FROM student_sessions WHERE class_id=?)",
+              id);
+          database.execute("DELETE FROM exam_attempts WHERE class_id=?", id);
+          database.execute("DELETE FROM student_sessions WHERE class_id=?", id);
           database.execute("DELETE FROM monitor_rules WHERE class_id=?", id);
           database.execute("DELETE FROM class_sessions WHERE id=?", id);
         });

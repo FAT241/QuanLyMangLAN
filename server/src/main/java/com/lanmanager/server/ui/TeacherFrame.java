@@ -630,11 +630,11 @@ public final class TeacherFrame extends JFrame {
     if (choice == null) throw new IllegalArgumentException("Chọn buổi cần xóa");
     if (JOptionPane.showConfirmDialog(
             this,
-            "Xóa buổi “"
+            "Xóa hẳn buổi “"
                 + choice.label()
                 + "”?\n\n"
-                + "Chỉ xóa được buổi chưa có sinh viên tham gia.\n"
-                + "Các quy tắc đã đặt cho buổi cũng bị xóa.",
+                + "Toàn bộ phiên tham gia, lịch sử hoạt động, lượt làm bài, đánh dấu và quy tắc"
+                + " của buổi này sẽ bị xóa vĩnh viễn và không thể khôi phục.",
             "Xác nhận xóa buổi",
             JOptionPane.YES_NO_OPTION,
             JOptionPane.WARNING_MESSAGE)

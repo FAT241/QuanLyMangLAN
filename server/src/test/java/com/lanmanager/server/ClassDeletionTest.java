@@ -98,7 +98,7 @@ class ClassDeletionTest {
   }
 
   @Test
-  void classWithAttendanceAndExamHistoryCannotBeDeletedEvenAfterItEnds() throws Exception {
+  void classWithAttendanceAndExamHistoryCanBeDeletedByOwnerWithConfirmation() throws Exception {
     try (var server = server()) {
       String teacher = account(server, "teacher", "TEACHER");
       String student = account(server, "student", "STUDENT");
@@ -156,52 +156,32 @@ class ClassDeletionTest {
                   teacher)
               .status());
       JsonObject deletion = JsonCodec.object("classId", id, "confirmed", true);
-      assertEquals(400, post("classes/delete", deletion, teacher).status());
       assertEquals(200, post("classes/end", JsonCodec.object("classId", id), teacher).status());
-      var rejected = post("classes/delete", deletion, teacher);
-      assertEquals(400, rejected.status());
+      assertEquals(200, post("classes/delete", deletion, teacher).status());
       assertTrue(
-          rejected
-              .json()
-              .getAsJsonObject("error")
-              .get("message")
-              .getAsString()
-              .contains("không thể xóa"));
-      assertEquals(
-          1,
+          server.classroomDatabase.query("SELECT id FROM class_sessions WHERE id=?", id).isEmpty());
+      assertTrue(
           server
               .classroomDatabase
               .query("SELECT id FROM student_sessions WHERE class_id=?", id)
-              .size());
-      assertEquals(
-          1,
+              .isEmpty());
+      assertTrue(
           server
               .classroomDatabase
               .query("SELECT id FROM exam_attempts WHERE class_id=?", id)
-              .size());
-      assertEquals(
-          1,
+              .isEmpty());
+      assertTrue(
           server
               .classroomDatabase
               .query("SELECT id FROM monitor_rules WHERE class_id=?", id)
-              .size());
-      assertEquals(
-          2,
+              .isEmpty());
+      assertTrue(
           server
               .classroomDatabase
-              .query("SELECT penalty_points FROM violations WHERE id=?", violation)
-              .get(0)
-              .getAsJsonObject()
-              .get("penalty_points")
-              .getAsInt());
-      assertEquals(
-          1,
-          post("classes/list", JsonCodec.object(), teacher)
-              .json()
-              .getAsJsonArray("classes")
-              .size());
+              .query("SELECT id FROM violations WHERE id=?", violation)
+              .isEmpty());
       assertTrue(
-          post("classes/list", JsonCodec.object(), student)
+          post("classes/list", JsonCodec.object(), teacher)
               .json()
               .getAsJsonArray("classes")
               .isEmpty());
